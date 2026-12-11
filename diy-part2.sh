@@ -56,10 +56,16 @@ sed -i 's|^# CONFIG_PACKAGE_zram-swap is not set$|CONFIG_PACKAGE_zram-swap=y|' .
 sed -i 's|^# CONFIG_PACKAGE_kmod-zram is not set$|CONFIG_PACKAGE_kmod-zram=y|' .config
 
 # zstd 压缩后端：不显式开启的话 zram_comp_algo=zstd 会在运行时静默降级为 lzo
+# 注意：仓库 .config 末尾没有换行符，追加前必须先补 \n，否则新行会拼接到
+# "# end of Qualcomm IPQ Options" 后面被当作注释丢弃（实测踩过）。
 sed -i 's|^# CONFIG_KERNEL_ZRAM_BACKEND_ZSTD is not set$|CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y|' .config
 sed -i 's|^# CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD is not set$|CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y|' .config
-grep -q '^CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y' .config || echo 'CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y' >> .config
-grep -q '^CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y' .config || echo 'CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y' >> .config
+for sym in CONFIG_KERNEL_ZRAM_BACKEND_ZSTD CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD; do
+	if ! grep -q "^${sym}=y$" .config; then
+		[ -n "$(tail -c1 .config)" ] && echo >> .config
+		echo "${sym}=y" >> .config
+	fi
+done
 echo "[mem-opt] zram-swap enabled with zstd backend"
 
 # --- 3. zram 运行时参数 -------------------------------------------------------
@@ -76,3 +82,32 @@ exit 0
 EOF
 chmod +x package/base-files/files/etc/uci-defaults/99-zram-tune
 echo "[mem-opt] zram: 96MB / zstd / prio 100"
+
+
+# ==============================================================================
+# MaoFan 主题（luci-theme-maofan 1.2.0）
+#
+# 四个包均由 kenzok8/openwrt-packages feeds 提供（见 diy-part1.sh 说明），
+# 此处只需在 .config 中启用。maofan-data 依赖 ucode-mod-* 全家桶（已开启）。
+# ucode-mod-socket 未启用：主题自带 maofan-stun 静态二进制作为首选探测工具，
+# stun.uc 中 require('socket') 已用 try/catch 包裹，缺失不会导致崩溃。
+# ==============================================================================
+
+for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+	# 符号可能已存在为 is not set / =m，统一改成 =y；都没有则追加
+	if grep -qE "^# CONFIG_PACKAGE_${pkg} is not set$" .config; then
+		sed -i "s|^# CONFIG_PACKAGE_${pkg} is not set\$|CONFIG_PACKAGE_${pkg}=y|" .config
+	elif grep -qE "^CONFIG_PACKAGE_${pkg}=[ym]$" .config; then
+		sed -i "s|^CONFIG_PACKAGE_${pkg}=[ym]\$|CONFIG_PACKAGE_${pkg}=y|" .config
+	else
+		# 仓库里的 .config 末尾没有换行符，直接 >> 会把新行拼到上一行末尾
+		# （实测会产出 "# end of Qualcomm IPQ OptionsCONFIG_PACKAGE_xxx=y"，
+		#  导致该符号被当作注释静默丢弃）。必须先确保末尾有换行。
+		[ -n "$(tail -c1 .config)" ] && echo >> .config
+		echo "CONFIG_PACKAGE_${pkg}=y" >> .config
+	fi
+	echo "[maofan] enable ${pkg}"
+done
+
+
+
